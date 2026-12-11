@@ -1,50 +1,126 @@
-<!--
-  TEMPLATE CHECKLIST — delete this comment block when done.
-  1. Replace every <PLACEHOLDER>.
-  2. Fix the CI badge URL (OWNER/REPO).
-  3. Record a GIF (ScreenToGif / Peek) into docs/demo.gif, or link a live demo.
-  4. Keep the "Run" section to ONE command.
-  4b. In .github/dependabot.yml, uncomment the ecosystem of this stack (uv or npm).
-  4c. Python: commit uv.lock (CI runs `uv sync --locked`), put pytest in the `dev`
-      group and align the CI matrix in ci.yml with `requires-python`.
-  5. No personal data, no secrets — this repo is public.
--->
+# brasil-mcp
 
-# <Project name>
-
-[![CI](https://github.com/OWNER/REPO/actions/workflows/ci.yml/badge.svg)](https://github.com/OWNER/REPO/actions/workflows/ci.yml)
+[![CI](https://github.com/matheuscsmello7567/brasil-mcp/actions/workflows/ci.yml/badge.svg)](https://github.com/matheuscsmello7567/brasil-mcp/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-> **<One sentence: the problem this solves and for whom.>**
+> **An [MCP](https://modelcontextprotocol.io) server that gives AI assistants (Claude Desktop,
+> Claude Code and any other MCP client) Brazilian public data: companies by CNPJ, addresses
+> by CEP, CPF/CNPJ validation and the national holiday calendar. Arguments are validated
+> before any request goes out, answers carry no personal data, and errors are fixed,
+> readable messages that never echo what was sent.**
 
-![Demo](docs/demo.gif)
+![brasil-mcp answering a CNPJ lookup of an individual entrepreneur, a CEP, a CPF check, a holiday and an invalid CNPJ](docs/demo.gif)
 
-<!-- No GIF? Use a link instead: **Live demo:** https://... -->
+<sub>The GIF is rendered by [`docs/make_demo.py`](docs/make_demo.py) from real tool calls on the
+server, with BrasilAPI replaced by a stub that serves synthetic data.</sub>
 
-## Stack
+## Tools
 
-- <Language / framework> — <why, in a few words>
-- <Database / external API / library>
-- Tests: <pytest | vitest | jest> · Lint: <ruff | eslint> · CI: GitHub Actions
+| Tool | What it does | Network |
+|---|---|---|
+| `lookup_cnpj` | Company: legal name, trade name, status, opening date, legal nature, size, main activity (CNAE), headquarters/branch and address. Numeric or **alphanumeric** CNPJ, with or without mask. | [BrasilAPI](https://brasilapi.com.br) |
+| `lookup_cep` | Address: state, city, district, street and IBGE city code. `01001000` or `01001-000`. | BrasilAPI |
+| `validate_document` | Whether a CPF or CNPJ is valid, offline. Returns the kind and, for a CNPJ, the formatted value. A CPF is never returned. | none |
+| `national_holidays` | National holidays and federal *pontos facultativos* (Carnaval, Ash Wednesday, Corpus Christi) of a year from 1980 to 2199. | none |
+| `is_business_day` | Whether a date (`YYYY-MM-DD`) is a business day nationwide: weekends and national holidays are not; a *ponto facultativo* is, and is reported. | none |
+
+Every tool is annotated `readOnlyHint: true` and `destructiveHint: false`; only the two
+BrasilAPI tools have `openWorldHint: true`. Results are structured JSON with an output schema.
+
+### Example
+
+Asking Claude *"A empresa 11.222.333/0001-81 está ativa? E dia 20/11/2026 é dia útil?"* makes
+it call `lookup_cnpj` and `is_business_day`, then answer from the structured results.
 
 ## Run
 
+Inspect the server in the browser with the official MCP Inspector (needs Node and
+[uv](https://docs.astral.sh/uv/)):
+
 ```bash
-<one command, e.g. `uv run <app>`, `npm run dev`, or `docker compose up`>
+npx @modelcontextprotocol/inspector uvx --from git+https://github.com/matheuscsmello7567/brasil-mcp brasil-mcp
 ```
 
-<Prerequisites, if any: e.g. Python 3.12 + uv, or Node 22.>
+### Plug into Claude Code
+
+```bash
+claude mcp add brasil -- uvx --from git+https://github.com/matheuscsmello7567/brasil-mcp brasil-mcp
+```
+
+Add `--scope user` to make it available in every project. Check with `claude mcp list`.
+
+### Plug into Claude Desktop
+
+Open *Settings → Developer → Edit Config* and add the server to `claude_desktop_config.json`
+(on Windows it lives in `%APPDATA%\Claude\`, on macOS in `~/Library/Application Support/Claude/`):
+
+```json
+{
+  "mcpServers": {
+    "brasil": {
+      "command": "uvx",
+      "args": ["--from", "git+https://github.com/matheuscsmello7567/brasil-mcp", "brasil-mcp"]
+    }
+  }
+}
+```
+
+Restart Claude Desktop; the tools show up under the connector icon. If `uvx` is not found,
+use its full path (`where uvx` on Windows, `which uvx` elsewhere).
+
+Prerequisites: [uv](https://docs.astral.sh/uv/) (it installs Python 3.12+ when needed).
+No API key, no configuration.
 
 ## Test
 
 ```bash
-<e.g. `uv run pytest` or `npm test`>
+uv run pytest
 ```
+
+95 tests, 100% line and branch coverage, no network: BrasilAPI is replaced by
+`httpx.MockTransport` and the tools are called through the SDK's in-memory client. One test
+spawns the real server as a subprocess and talks to it over stdio, as Claude Desktop does.
+`uv run mypy` runs mypy in strict mode; lint and format run in pre-commit.
+
+## Stack
+
+- Python 3.12+ and the official [MCP Python SDK](https://github.com/modelcontextprotocol/python-sdk) 2.x (`MCPServer`)
+- [httpx](https://www.python-httpx.org) for BrasilAPI, [pydantic](https://docs.pydantic.dev) for inputs and outputs
+- [br-docs-validator](https://github.com/matheuscsmello7567/br-docs-validator) (project 1 of this series) for CPF and CNPJ rules
+- Tests: pytest + anyio · Types: mypy strict · Lint: ruff · CI: GitHub Actions (Linux 3.12–3.14 and Windows)
 
 ## Technical decisions
 
-- **<Decision>** — <why; what was the trade-off; what was rejected>.
-- **<Decision>** — <why>.
+- **Ports and adapters.** Tools depend on `CompanyProvider` and `AddressProvider` protocols
+  ([`ports.py`](src/brasil_mcp/ports.py)), injected into `build_server`; the BrasilAPI adapter is
+  the only module that imports httpx. The transport is a protocol too
+  ([`__main__.py`](src/brasil_mcp/__main__.py)), so the server does not know how it is served.
+- **stdio only.** It is what Claude Desktop and Claude Code launch, and it opens no port. A
+  Streamable HTTP mode was left out on purpose: binding to `127.0.0.1` alone does not stop DNS
+  rebinding, and nobody needs it yet.
+- **No echo of rejected values.** The SDK reports a schema failure with pydantic's text, which
+  repeats the input (a CPF typed in the wrong field ends up in the model's context and in
+  logs). The server replaces it with the field names only, and every domain error is a fixed
+  pt-BR message. Unexpected exceptions reach the client as a generic message; details stay in
+  the stderr log.
+- **Static tool metadata (anti tool poisoning).** Names, descriptions and instructions are
+  constants, never built from fetched data. A test freezes the tool list, its annotations and
+  the argument schemas, so a change to what the model is told is always a reviewed diff.
+- **Upstream text is untrusted.** Every string from BrasilAPI loses control and invisible
+  characters, has whitespace collapsed and is capped at 200 characters before it reaches the
+  model; results are structured JSON, never free text mixed with instructions.
+- **LGPD data minimisation.** Partners (QSA), e-mail and phone are never returned. For an
+  individual entrepreneur (legal nature 213-5 or MEI) the CPF at the end of the legal name and
+  the street, number and complement are dropped: that address is often the owner's home.
+  `validate_document` never returns a CPF.
+- **No SSRF surface.** The BrasilAPI host is a constant, redirects are not followed, and the
+  URL path is built only from a CNPJ or CEP that passed validation (`[0-9A-Z]`). Bodies are
+  read uncompressed up to 512 KiB, each request has a 5 s timeout and each call a 10 s deadline.
+- **Holidays computed locally.** Easter by the Gregorian computus, fixed dates from federal law
+  (Consciência Negra only from 2024, Lei 14.759/2023). No API to fail, and years outside
+  1980–2199 are refused instead of answered wrong. State and city holidays are out of scope.
+- **No cache, no retries.** A conversation makes a handful of calls; a BrasilAPI rate limit
+  becomes a clear message for the model instead of hidden machinery.
 
 ## License
 

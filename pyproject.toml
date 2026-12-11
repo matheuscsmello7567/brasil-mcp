@@ -1,0 +1,73 @@
+[project]
+name = "brasil-mcp"
+version = "0.1.0"
+description = "MCP server that gives AI assistants Brazilian public data: CNPJ, CEP, document validation and national holidays."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.12"
+dependencies = [
+    "br-docs-validator>=0.1.0",
+    "httpx>=0.28",
+    "mcp>=2.3,<3",
+    "mcp-types>=2.3,<3",
+    "pydantic>=2.12",
+]
+
+[project.urls]
+Homepage = "https://github.com/matheuscsmello7567/brasil-mcp"
+Repository = "https://github.com/matheuscsmello7567/brasil-mcp"
+Issues = "https://github.com/matheuscsmello7567/brasil-mcp/issues"
+
+[project.scripts]
+brasil-mcp = "brasil_mcp.__main__:main"
+
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[dependency-groups]
+dev = [
+    "pytest>=8",
+    "pytest-cov>=6",
+    "anyio>=4.9",
+    "mypy>=1.13",
+    "ruff>=0.17",
+]
+
+[tool.uv]
+default-groups = ["dev"]
+
+# The CPF/CNPJ rules come from project 1 of this series, pinned to an exact commit.
+[tool.uv.sources]
+br-docs-validator = { git = "https://github.com/matheuscsmello7567/br-docs-validator", rev = "6affdff5e78fa93090841a128ecd48453c94cae4" }
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = [
+    "-q",
+    "--strict-markers",
+    "--cov=brasil_mcp",
+    "--cov-report=term-missing",
+    "--cov-fail-under=100",
+]
+filterwarnings = ["error"]
+
+[tool.coverage.run]
+branch = true
+
+[tool.mypy]
+strict = true
+files = ["src", "tests"]
+plugins = ["pydantic.mypy"]
+
+[tool.ruff]
+line-length = 99
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF", "S", "PT", "N", "C4", "PL", "ASYNC"]
+ignore = ["PLR2004"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101", "PLR0913", "PLR0917"]
