@@ -1,5 +1,6 @@
 # hygiene -> pre-commit (whitespace, yaml/json, keys, ruff lint + format)
-# python  -> uv sync --locked, mypy --strict, pytest (100% coverage, no network)
+# python  -> uv sync --locked, mypy --strict, pytest (100% coverage, no network),
+#            then build the wheel and run its `brasil-mcp` entry point
 #            on Linux for every supported Python, plus Windows (Claude Desktop users)
 # Actions are pinned to full commit SHAs; Dependabot keeps them current.
 name: CI
@@ -46,3 +47,10 @@ jobs:
         run: uv run mypy
       - name: Test (no network, BrasilAPI is faked; one test spawns the stdio server)
         run: uv run pytest
+      # The README installs the package, not the checkout: build the wheel and run
+      # its console script in a clean environment, as uvx does for users.
+      - name: Build and run the wheel
+        shell: bash
+        run: |
+          uv build
+          uvx --isolated --from "$(ls dist/*.whl)" brasil-mcp --version

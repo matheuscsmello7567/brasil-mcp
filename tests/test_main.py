@@ -6,6 +6,7 @@ from mcp.server.mcpserver import MCPServer
 
 from brasil_mcp import __main__ as entry
 from brasil_mcp import __version__
+from brasil_mcp.brasilapi import BrasilApiClient
 
 pytestmark = pytest.mark.anyio
 
@@ -22,6 +23,25 @@ def test_main_serves_the_built_server_and_closes_the_client() -> None:
     transport = RecordingTransport()
     assert entry.main([], transport=transport) == 0
     assert [s.name for s in transport.served] == ["brasil-mcp"]
+
+
+class ExplodingTransport:
+    async def serve(self, server: MCPServer) -> None:
+        raise RuntimeError("transport died")
+
+
+def test_client_is_closed_even_when_the_transport_fails(monkeypatch: pytest.MonkeyPatch) -> None:
+    closed: list[bool] = []
+    original = BrasilApiClient.aclose
+
+    async def spy(self: BrasilApiClient) -> None:
+        closed.append(True)
+        await original(self)
+
+    monkeypatch.setattr(BrasilApiClient, "aclose", spy)
+    with pytest.raises(RuntimeError):
+        entry.main([], transport=ExplodingTransport())
+    assert closed == [True]
 
 
 def test_version_flag(capsys: pytest.CaptureFixture[str]) -> None:

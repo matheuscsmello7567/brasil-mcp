@@ -7,7 +7,9 @@ license = "MIT"
 license-files = ["LICENSE"]
 requires-python = ">=3.12"
 dependencies = [
-    "br-docs-validator>=0.1.0",
+    # Project 1 of this series, not on PyPI: a direct reference pinned to a commit,
+    # so pip and uvx never look the name up on a registry (dependency confusion).
+    "br-docs-validator @ git+https://github.com/matheuscsmello7567/br-docs-validator@6affdff5e78fa93090841a128ecd48453c94cae4",
     "httpx>=0.28",
     "mcp>=2.3,<3",
     "mcp-types>=2.3,<3",
@@ -38,9 +40,8 @@ dev = [
 [tool.uv]
 default-groups = ["dev"]
 
-# The CPF/CNPJ rules come from project 1 of this series, pinned to an exact commit.
-[tool.uv.sources]
-br-docs-validator = { git = "https://github.com/matheuscsmello7567/br-docs-validator", rev = "6affdff5e78fa93090841a128ecd48453c94cae4" }
+[tool.hatch.metadata]
+allow-direct-references = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

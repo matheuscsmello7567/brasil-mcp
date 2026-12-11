@@ -76,3 +76,12 @@ def test_invalid_cnpj() -> None:
 def test_unknown_shape(raw: str) -> None:
     result = check_document(raw)
     assert (result.kind, result.valid, result.formatted) == (None, False, None)
+
+
+def test_cpf_with_unicode_digits_is_not_a_cpf() -> None:
+    fullwidth = "".join(chr(0xFF10 + int(d)) for d in VALID_CPF)
+    assert check_document(fullwidth).kind is None
+
+
+def test_oversized_input_is_not_trimmed_into_a_valid_cpf() -> None:
+    assert check_document(" " * 60 + VALID_CPF).valid is False

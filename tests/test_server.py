@@ -3,10 +3,11 @@ from typing import Any
 
 import pytest
 from mcp import Client
+from mcp.server.mcpserver.exceptions import ToolError
 from mcp_types import CallToolResult, TextContent
 
 from brasil_mcp.errors import NotFoundError, UpstreamTimeoutError
-from brasil_mcp.server import INSTRUCTIONS, build_server
+from brasil_mcp.server import INSTRUCTIONS, _fixed_errors, build_server
 from tests.fakes import FakeProvider
 
 pytestmark = pytest.mark.anyio
@@ -135,7 +136,9 @@ async def test_is_business_day() -> None:
     assert result.structured_content["holiday"]["name"] == "Tiradentes"
 
 
-@pytest.mark.parametrize("raw", ["21/04/2026", "2026-02-30", "2026-04-21T0", ""])
+@pytest.mark.parametrize(
+    "raw", ["21/04/2026", "2026-02-30", "2026-04-21T0", "", "20260421", "2026-4-21"]
+)
 async def test_is_business_day_rejects_bad_dates(raw: str) -> None:
     result = await call(FakeProvider(), "is_business_day", {"date": raw})
     assert result.is_error
@@ -172,3 +175,15 @@ async def test_schema_errors_name_the_field_without_echo(
 async def test_unknown_tool_still_fails() -> None:
     result = await call(FakeProvider(), "drop_tables", {})
     assert result.is_error
+
+
+async def test_domain_error_hides_its_chain() -> None:
+    @_fixed_errors
+    async def failing() -> None:
+        raise NotFoundError
+
+    with pytest.raises(ToolError) as exc:
+        await failing()
+    assert str(exc.value) == NotFoundError.message
+    assert exc.value.__cause__ is None
+    assert exc.value.__suppress_context__ is True

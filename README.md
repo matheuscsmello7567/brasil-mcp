@@ -38,13 +38,13 @@ Inspect the server in the browser with the official MCP Inspector (needs Node an
 [uv](https://docs.astral.sh/uv/)):
 
 ```bash
-npx @modelcontextprotocol/inspector uvx --from git+https://github.com/matheuscsmello7567/brasil-mcp brasil-mcp
+npx @modelcontextprotocol/inspector uvx --from git+https://github.com/matheuscsmello7567/brasil-mcp@v0.1.0 brasil-mcp
 ```
 
 ### Plug into Claude Code
 
 ```bash
-claude mcp add brasil -- uvx --from git+https://github.com/matheuscsmello7567/brasil-mcp brasil-mcp
+claude mcp add brasil -- uvx --from git+https://github.com/matheuscsmello7567/brasil-mcp@v0.1.0 brasil-mcp
 ```
 
 Add `--scope user` to make it available in every project. Check with `claude mcp list`.
@@ -59,7 +59,7 @@ Open *Settings → Developer → Edit Config* and add the server to `claude_desk
   "mcpServers": {
     "brasil": {
       "command": "uvx",
-      "args": ["--from", "git+https://github.com/matheuscsmello7567/brasil-mcp", "brasil-mcp"]
+      "args": ["--from", "git+https://github.com/matheuscsmello7567/brasil-mcp@v0.1.0", "brasil-mcp"]
     }
   }
 }
@@ -69,7 +69,8 @@ Restart Claude Desktop; the tools show up under the connector icon. If `uvx` is 
 use its full path (`where uvx` on Windows, `which uvx` elsewhere).
 
 Prerequisites: [uv](https://docs.astral.sh/uv/) (it installs Python 3.12+ when needed).
-No API key, no configuration.
+No API key, no configuration. The commands pin the `v0.1.0` tag, so an install never
+picks up whatever is on `main`.
 
 ## Test
 
@@ -77,16 +78,19 @@ No API key, no configuration.
 uv run pytest
 ```
 
-95 tests, 100% line and branch coverage, no network: BrasilAPI is replaced by
+118 tests, 100% line and branch coverage, no network: BrasilAPI is replaced by
 `httpx.MockTransport` and the tools are called through the SDK's in-memory client. One test
 spawns the real server as a subprocess and talks to it over stdio, as Claude Desktop does.
-`uv run mypy` runs mypy in strict mode; lint and format run in pre-commit.
+`uv run mypy` runs mypy in strict mode; lint and format run in pre-commit. CI also builds the
+wheel and runs its `brasil-mcp` entry point in a clean environment, the way `uvx` installs it.
+Every guard was checked by hand-made mutation (break the code, watch a test fail).
 
 ## Stack
 
 - Python 3.12+ and the official [MCP Python SDK](https://github.com/modelcontextprotocol/python-sdk) 2.x (`MCPServer`)
 - [httpx](https://www.python-httpx.org) for BrasilAPI, [pydantic](https://docs.pydantic.dev) for inputs and outputs
-- [br-docs-validator](https://github.com/matheuscsmello7567/br-docs-validator) (project 1 of this series) for CPF and CNPJ rules
+- [br-docs-validator](https://github.com/matheuscsmello7567/br-docs-validator) (project 1 of this series) for CPF and CNPJ rules, as a direct
+  git reference pinned to a commit: it is not on PyPI, so the name is never looked up on a registry
 - Tests: pytest + anyio · Types: mypy strict · Lint: ruff · CI: GitHub Actions (Linux 3.12–3.14 and Windows)
 
 ## Technical decisions
@@ -106,13 +110,14 @@ spawns the real server as a subprocess and talks to it over stdio, as Claude Des
 - **Static tool metadata (anti tool poisoning).** Names, descriptions and instructions are
   constants, never built from fetched data. A test freezes the tool list, its annotations and
   the argument schemas, so a change to what the model is told is always a reviewed diff.
-- **Upstream text is untrusted.** Every string from BrasilAPI loses control and invisible
-  characters, has whitespace collapsed and is capped at 200 characters before it reaches the
+- **Upstream text is untrusted.** Every string from BrasilAPI is NFC-normalised and loses
+  control, format and invisible combining characters (text hidden in variation selectors included), has whitespace collapsed and is capped at 200 characters before it reaches the
   model; results are structured JSON, never free text mixed with instructions.
-- **LGPD data minimisation.** Partners (QSA), e-mail and phone are never returned. For an
-  individual entrepreneur (legal nature 213-5 or MEI) the CPF at the end of the legal name and
-  the street, number and complement are dropped: that address is often the owner's home.
-  `validate_document` never returns a CPF.
+- **LGPD data minimisation.** Partners (QSA), e-mail and phone are never returned. Any
+  CPF-shaped number is removed from the legal name, and a trade name containing one is dropped.
+  When the company is a natural person (legal natures 213-5, 401-4, 408-1, 409-0, 412-0, or a
+  MEI) the street, number and complement are dropped too: that address is often the owner's
+  home. `validate_document` never returns a CPF.
 - **No SSRF surface.** The BrasilAPI host is a constant, redirects are not followed, and the
   URL path is built only from a CNPJ or CEP that passed validation (`[0-9A-Z]`). Bodies are
   read uncompressed up to 512 KiB, each request has a 5 s timeout and each call a 10 s deadline.

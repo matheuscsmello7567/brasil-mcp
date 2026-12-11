@@ -248,3 +248,74 @@ async def test_connection_error() -> None:
 async def test_default_client_builds() -> None:
     api = BrasilApiClient()
     await api.aclose()
+
+
+CPF_SHAPES = [
+    "JOAO DA SILVA-52998224725",
+    "JOAO DA SILVA 52998224725 ME",
+    "JOAO DA SILVA (52998224725)",
+    "JOAO DA SILVA 529 982 247 25",
+    "JOAO DA SILVA 529.982.247/25",
+    "JOAO DA SILVA CPF 52998224725.",
+    "52998224725 JOAO DA SILVA",
+    "JOAO DA SILVA 529.982.247-25",
+]
+
+
+@pytest.mark.parametrize("name", CPF_SHAPES)
+async def test_cpf_is_removed_anywhere_in_names(name: str) -> None:
+    payload = COMPANY | {"razao_social": name, "nome_fantasia": name}
+    company = await client(respond(body=payload)).company(Cnpj("11222333000181"))
+    digits = "".join(c for c in company.model_dump_json() if c.isdigit())
+    assert "52998224725" not in digits
+    assert "JOAO DA SILVA" in company.legal_name
+    assert company.trade_name is None
+
+
+@pytest.mark.parametrize("nature", [2135, 4014, 4081, 4090, 4120])
+async def test_natural_person_natures_hide_street(nature: int) -> None:
+    payload = COMPANY | {"codigo_natureza_juridica": nature}
+    company = await client(respond(body=payload)).company(Cnpj("11222333000181"))
+    assert company.individual_entrepreneur is True
+    assert company.address.street is None
+
+
+async def test_invisible_marks_are_removed() -> None:
+    hidden = "".join(chr(0xE0100 + i) for i in range(28))
+    payload = COMPANY | {"nome_fantasia": f"ACME{hidden}️̶ CAFÉ"}
+    company = await client(respond(body=payload)).company(Cnpj("11222333000181"))
+    assert company.trade_name == "ACME CAFÉ"
+
+
+async def test_deeply_nested_json_is_bad_payload() -> None:
+    def handler(_: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=b"[" * 200_000)
+
+    with pytest.raises(UpstreamBadPayloadError):
+        await client(handler).address(Cep("01001000"))
+
+
+async def test_valid_but_oversized_body_stops_early() -> None:
+    sent: list[int] = []
+    valid = json.dumps(ADDRESS).encode()
+
+    async def stream() -> Any:
+        sent.append(len(valid))
+        yield valid[:-1]
+        for _ in range(64):
+            sent.append(16 * 1024)
+            yield b" " * 16 * 1024
+        yield valid[-1:]
+
+    def handler(_: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=stream())
+
+    with pytest.raises(UpstreamBadPayloadError):
+        await client(handler).address(Cep("01001000"))
+    assert sum(sent) <= MAX_BODY_BYTES + 32 * 1024
+
+
+async def test_name_made_only_of_a_cpf_falls_back_to_the_cnpj() -> None:
+    payload = COMPANY | {"razao_social": "529.982.247-25"}
+    company = await client(respond(body=payload)).company(Cnpj("11222333000181"))
+    assert company.legal_name == "11222333000181"

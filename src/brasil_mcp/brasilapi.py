@@ -37,19 +37,28 @@ MAX_BODY_BYTES = 512 * 1024
 MAX_TEXT = 200
 DEFAULT_DEADLINE = 10.0
 _TIMEOUT = httpx.Timeout(5.0)
-#: Natureza jurídica 213-5, "Empresário (Individual)": the company is a person.
-_INDIVIDUAL_NATURE = 2135
-#: An individual's legal name is the owner's name followed by the owner's CPF.
-_TRAILING_CPF = re.compile(r"\s+[0-9]{3}\.?[0-9]{3}\.?[0-9]{3}-?[0-9]{2}$")
+#: Naturezas jurídicas whose "company" is a natural person, so the registered
+#: address is often a home: 213-5 empresário individual, 401-4 empresa individual
+#: imobiliária, 408-1 contribuinte individual, 409-0 candidato a cargo eletivo,
+#: 412-0 produtor rural pessoa física.
+NATURAL_PERSON_NATURES = frozenset({2135, 4014, 4081, 4090, 4120})
+#: A CPF-shaped run of 11 digits, plain or punctuated, anywhere in a name. An
+#: individual's legal name usually ends with the owner's CPF.
+_CPF = re.compile(r"(?<![0-9])[0-9]{3}[. ]?[0-9]{3}[. ]?[0-9]{3}[-./ ]?[0-9]{2}(?![0-9])")
 _SPACES = re.compile(r"\s+")
+_DANGLING = re.compile(r"\s*(?:\bCPF\b)?\s*[-(.:/]*\s*\)?\s*$|^\s*[-(.:/)]*\s*")
 
 
 def _clean(value: object) -> object:
     """Drop control/format characters, collapse whitespace, cap length; blank -> None."""
     if not isinstance(value, str):
         return value
+    # NFC first so accented letters are single code points; then every control,
+    # format, separator and stray combining mark (invisible text) goes away.
     printable = "".join(
-        " " if unicodedata.category(c).startswith(("C", "Z")) else c for c in value
+        " " if unicodedata.category(c).startswith(("C", "Z")) else c
+        for c in unicodedata.normalize("NFC", value)
+        if unicodedata.category(c) != "Mn"
     )
     text = _SPACES.sub(" ", printable).strip()[:MAX_TEXT].strip()
     return text or None
@@ -87,7 +96,7 @@ class _UpstreamCompany(_Upstream):
 
     def to_company(self) -> Company:
         individual = (
-            self.codigo_natureza_juridica == _INDIVIDUAL_NATURE or self.opcao_pelo_mei is True
+            self.codigo_natureza_juridica in NATURAL_PERSON_NATURES or self.opcao_pelo_mei is True
         )
         street = " ".join(p for p in (self.descricao_tipo_de_logradouro, self.logradouro) if p)
         activity = None
@@ -98,8 +107,8 @@ class _UpstreamCompany(_Upstream):
             headquarters = self.identificador_matriz_filial == 1
         return Company(
             cnpj=self.cnpj,
-            legal_name=_TRAILING_CPF.sub("", self.razao_social),
-            trade_name=self.nome_fantasia,
+            legal_name=_without_cpf(self.razao_social) or self.cnpj,
+            trade_name=None if _has_cpf(self.nome_fantasia) else self.nome_fantasia,
             status=self.descricao_situacao_cadastral,
             opened_on=self.data_inicio_atividade,
             legal_nature=self.natureza_juridica,
@@ -117,6 +126,17 @@ class _UpstreamCompany(_Upstream):
                 cep=self.cep,
             ),
         )
+
+
+def _has_cpf(text: str | None) -> bool:
+    return text is not None and _CPF.search(text) is not None
+
+
+def _without_cpf(text: str) -> str:
+    """Drop every CPF-shaped number and the punctuation it leaves behind."""
+    if not _has_cpf(text):
+        return text
+    return _DANGLING.sub("", _SPACES.sub(" ", _CPF.sub(" ", text))).strip()
 
 
 class _Ibge(_Upstream):
@@ -181,7 +201,7 @@ class BrasilApiClient:
             raise UpstreamUnavailableError from None
         try:
             return json.loads(body)
-        except ValueError:
+        except (ValueError, RecursionError):
             raise UpstreamBadPayloadError from None
 
     async def _read(self, path: str) -> bytes:
